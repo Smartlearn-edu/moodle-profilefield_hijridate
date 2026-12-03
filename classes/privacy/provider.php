@@ -122,6 +122,7 @@ class provider implements
                     ];
                     writer::with_context($context)->export_data([
                         get_string('pluginname', 'profilefield_hijridate'),
+                        $result->shortname,
                     ], $data);
                 }
             }
@@ -195,7 +196,7 @@ class provider implements
     protected static function get_records(int $userid): array {
         global $DB;
 
-        $sql = "SELECT uda.*, uif.name, uif.description, uif.param5
+        $sql = "SELECT uda.*, uif.name, uif.shortname, uif.description, uif.param5
                   FROM {user_info_data} uda
                   JOIN {user_info_field} uif ON uda.fieldid = uif.id
                  WHERE uda.userid = :userid

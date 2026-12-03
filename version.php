@@ -24,9 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026092500;
+$plugin->version   = 2026120300;
 $plugin->requires  = 2022112800; // Moodle 4.1+ (LTS).
 $plugin->component = 'profilefield_hijridate';
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release   = 'v1.0 (Build 2026092500)';
+$plugin->release   = 'v1.0.1 (Build 2026120300)';
 $plugin->supported = [401, 502];

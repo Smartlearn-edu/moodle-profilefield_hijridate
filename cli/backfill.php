@@ -91,6 +91,30 @@ if (empty($hijrifields)) {
 $batchsize = max(10, (int)$options['batchsize']);
 $override = (bool)$options['override'];
 
+// Pre-fetch user table columns, source custom fields, and total active user count once.
+$usercolumns = $DB->get_columns('user');
+$totalusers = $DB->count_records('user', ['deleted' => 0]);
+
+$sourceshortnames = [];
+foreach ($hijrifields as $hijrifield) {
+    $sn = !empty($options['source']) ? trim($options['source']) : trim($hijrifield->param4 ?? '');
+    if (!empty($sn)) {
+        $sourceshortnames[$sn] = $sn;
+    }
+}
+
+$sourcefieldsmap = [];
+if (!empty($sourceshortnames)) {
+    [$sninsql, $snparams] = $DB->get_in_or_equal(array_values($sourceshortnames), SQL_PARAMS_NAMED, 'sn');
+    $sourcefieldsmap = $DB->get_records_select(
+        'user_info_field',
+        "shortname {$sninsql}",
+        $snparams,
+        '',
+        'shortname, id'
+    );
+}
+
 foreach ($hijrifields as $hijrifield) {
     cli_writeln("Processing Hijri Field: {$hijrifield->name} [shortname: {$hijrifield->shortname}]");
 
@@ -104,10 +128,9 @@ foreach ($hijrifields as $hijrifield) {
     cli_writeln("  Override Existing: " . ($override ? 'YES' : 'NO'));
 
     // Check if source field is in user_info_field or user table.
-    $sourcefield = $DB->get_record('user_info_field', ['shortname' => $sourceshortname]);
+    $sourcefield = $sourcefieldsmap[$sourceshortname] ?? null;
     $userfields = 'id, username';
     if (!$sourcefield) {
-        $usercolumns = $DB->get_columns('user');
         if (isset($usercolumns[$sourceshortname])) {
             $userfields .= ', ' . $sourceshortname;
         } else {
@@ -121,8 +144,6 @@ foreach ($hijrifields as $hijrifield) {
     $totalerrors = 0;
     $offset = 0;
 
-    // Get total active users count.
-    $totalusers = $DB->count_records('user', ['deleted' => 0]);
     cli_writeln("  Total active users to scan: {$totalusers}");
 
     while ($offset < $totalusers) {
@@ -131,14 +152,38 @@ foreach ($hijrifields as $hijrifield) {
             break;
         }
 
+        $userids = array_keys($users);
+        [$uidinsql, $uidparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
+
+        // Pre-fetch source custom field data for this batch if applicable.
+        $sourcedatamap = [];
+        if ($sourcefield) {
+            $sourcedatamap = $DB->get_records_select(
+                'user_info_data',
+                "fieldid = :fieldid AND userid {$uidinsql}",
+                array_merge(['fieldid' => $sourcefield->id], $uidparams),
+                '',
+                'userid, id, data'
+            );
+        }
+
+        // Pre-fetch existing target Hijri field data for this batch.
+        $existingdatamap = $DB->get_records_select(
+            'user_info_data',
+            "fieldid = :fieldid AND userid {$uidinsql}",
+            array_merge(['fieldid' => $hijrifield->id], $uidparams),
+            '',
+            'userid, id, data'
+        );
+
+        $toinsert = [];
+        $toupdate = [];
+
         foreach ($users as $user) {
             $rawgregorian = null;
 
             if ($sourcefield) {
-                $sourcedata = $DB->get_record('user_info_data', [
-                    'userid'  => $user->id,
-                    'fieldid' => $sourcefield->id,
-                ]);
+                $sourcedata = $sourcedatamap[$user->id] ?? null;
                 if ($sourcedata && !empty($sourcedata->data)) {
                     $rawgregorian = $sourcedata->data;
                 }
@@ -152,10 +197,7 @@ foreach ($hijrifields as $hijrifield) {
             }
 
             // Check existing Hijri date.
-            $existing = $DB->get_record('user_info_data', [
-                'userid'  => $user->id,
-                'fieldid' => $hijrifield->id,
-            ]);
+            $existing = $existingdatamap[$user->id] ?? null;
 
             if ($existing && !empty($existing->data) && !$override) {
                 $totalskipped++;
@@ -168,21 +210,42 @@ foreach ($hijrifields as $hijrifield) {
                 $calculated = $hijri['formatted'];
 
                 if ($existing) {
-                    $existing->data = $calculated;
-                    $DB->update_record('user_info_data', $existing);
+                    $toupdate[(int)$existing->id] = $calculated;
                 } else {
-                    $record = (object)[
+                    $toinsert[] = (object)[
                         'userid'     => $user->id,
                         'fieldid'    => $hijrifield->id,
                         'data'       => $calculated,
                         'dataformat' => 0,
                     ];
-                    $DB->insert_record('user_info_data', $record);
                 }
                 $totalupdated++;
             } catch (\Throwable $e) {
                 $totalerrors++;
             }
+        }
+
+        if (!empty($toinsert)) {
+            $DB->insert_records('user_info_data', $toinsert);
+        }
+
+        if (!empty($toupdate)) {
+            $caseclauses = [];
+            $updateparams = [];
+            $idx = 0;
+            foreach ($toupdate as $recordid => $value) {
+                $idparam = 'id' . $idx;
+                $valparam = 'val' . $idx;
+                $caseclauses[] = "WHEN :{$idparam} THEN :{$valparam}";
+                $updateparams[$idparam] = $recordid;
+                $updateparams[$valparam] = $value;
+                $idx++;
+            }
+            [$upinsql, $upinparams] = $DB->get_in_or_equal(array_keys($toupdate), SQL_PARAMS_NAMED, 'uid');
+            $sql = "UPDATE {user_info_data}
+                       SET data = CASE id " . implode(' ', $caseclauses) . " END
+                     WHERE id {$upinsql}";
+            $DB->execute($sql, array_merge($updateparams, $upinparams));
         }
 
         $offset += $batchsize;

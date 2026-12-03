@@ -74,11 +74,11 @@ class profile_field_hijridate extends profile_field_base {
         $sourcefield = !empty($this->field->param4) ? trim($this->field->param4) : '';
 
         if (!empty($sourcefield) && ($conversionmode === 1 || $conversionmode === 2)) {
-            $PAGE->requires->js_call_amd('profilefield_hijridate/converter', 'init', [
+            $PAGE->requires->js_call_amd('profilefield_hijridate/converter', 'init', [[
                 'sourceField' => $sourcefield,
                 'targetField' => $this->inputname,
                 'mode'        => $conversionmode,
-            ]);
+            ]]);
         }
     }
 
@@ -188,7 +188,7 @@ class profile_field_hijridate extends profile_field_base {
      * @return array Associative array of error messages.
      */
     public function edit_validate_field($usernew) {
-        $errors = parent::edit_validate_field($usernew);
+        $errors = [];
 
         $val = isset($usernew->{$this->inputname}) ? $usernew->{$this->inputname} : null;
         $day = (is_array($val) && !empty($val['day'])) ? (int)$val['day'] : 0;
@@ -215,6 +215,12 @@ class profile_field_hijridate extends profile_field_base {
             if (!\profilefield_hijridate\helper\umalqura::validate_hijri_date($year, $month, $day, $startyear, $endyear)) {
                 $errors[$this->inputname] = get_string('err_invaliddate', 'profilefield_hijridate');
             }
+        }
+
+        if (empty($errors) && $this->is_unique()) {
+            $usercheck = clone $usernew;
+            $usercheck->{$this->inputname} = $isallfilled ? sprintf('%04d-%02d-%02d', $year, $month, $day) : '';
+            $errors = array_merge($errors, parent::edit_validate_field($usercheck));
         }
 
         return $errors;

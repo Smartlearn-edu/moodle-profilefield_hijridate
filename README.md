@@ -18,13 +18,13 @@ A native Moodle custom user profile field plugin implementing the official Saudi
 ## Key Features
 
 1. **Native Moodle User Profile Field**:
-   - Appears directly in **Site Administration $\rightarrow$ Users $\rightarrow$ User profile fields** under *"Create a new profile field"*.
+   - Appears directly in **Site Administration → Users → User profile fields** under *"Create a new profile field"*.
 2. **Official Saudi Umm al-Qura Calendar Engine**:
    - Built on PHP's native `IntlDateFormatter` with calendar identifier `islamic-umalqura` (accurate astronomical Saudi civil calendar).
    - Zero external Composer dependencies required.
 3. **Three Flexible Operating Modes**:
    - **Mode 0 (Manual selection only)**: Trainee selects Day, Month, and Year directly in Hijri.
-   - **Mode 1 (Auto-convert with editable override)**: Automatically derives the Hijri date from a Gregorian date field (e.g. Date of Birth) while allowing the trainee to manually adjust by $\pm 1$ day to match their physical Saudi National ID / Civil Registry card (الأحوال المدنية).
+   - **Mode 1 (Auto-convert with editable override)**: Automatically derives the Hijri date from a Gregorian date field (e.g. Date of Birth) while allowing the trainee to manually adjust by ±1 day to match their physical Saudi National ID / Civil Registry card (الأحوال المدنية).
    - **Mode 2 (Strictly derived)**: Automatically calculated from the Gregorian date and locked as read-only.
 4. **Standardized API Format**:
    - Stores and exports canonical `YYYY-MM-DD` (e.g. `1394-04-22`), directly compatible with government & regulatory integrations (Future Work / Freelance Portal, Absher, Yakeen, TVTC, National eLearning Center).
@@ -82,14 +82,14 @@ user/profile/field/hijridate/
    ```bash
    git clone https://github.com/Smartlearn-edu/moodle-profilefield_hijridate.git user/profile/field/hijridate
    ```
-2. Log in as Site Administrator and navigate to **Site Administration $\rightarrow$ Notifications** to complete the database installation.
+2. Log in as Site Administrator and navigate to **Site Administration → Notifications** to complete the database installation.
 
 ---
 
 ## Admin Configuration
 
-1. Go to **Site Administration $\rightarrow$ Users $\rightarrow$ Accounts $\rightarrow$ User profile fields**.
-2. Select **Create a new profile field $\rightarrow$ Hijri date**.
+1. Go to **Site Administration → Users → Accounts → User profile fields**.
+2. Select **Create a new profile field → Hijri date**.
 3. Configure the settings:
    - **Start Year**: Earliest Hijri year selectable (default: 1350 AH).
    - **End Year**: Latest Hijri year selectable (default: Current Year + 5).

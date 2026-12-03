@@ -69,29 +69,64 @@ class user_observer {
                 return;
             }
 
+            $activefields = [];
+            $sourceshortnames = [];
             foreach ($hijrifields as $field) {
                 $mode = isset($field->param3) ? (int)$field->param3 : 0;
                 // Mode 1: Auto-convert with override allowed; Mode 2: Strictly derived.
                 if ($mode !== 1 && $mode !== 2) {
                     continue;
                 }
-
                 $sourceshortname = !empty($field->param4) ? trim($field->param4) : '';
                 if (empty($sourceshortname)) {
                     continue;
                 }
+                $activefields[$field->id] = $field;
+                $sourceshortnames[$sourceshortname] = $sourceshortname;
+            }
 
+            if (empty($activefields)) {
+                return;
+            }
+
+            // Pre-fetch all referenced source custom profile fields in one query.
+            [$sninsql, $snparams] = $DB->get_in_or_equal(array_values($sourceshortnames), SQL_PARAMS_NAMED, 'sn');
+            $sourcefields = $DB->get_records_select(
+                'user_info_field',
+                "shortname {$sninsql}",
+                $snparams,
+                '',
+                'shortname, id'
+            );
+
+            // Pre-fetch all relevant user_info_data rows for this user in one query.
+            $allfieldids = array_keys($activefields);
+            foreach ($sourcefields as $sf) {
+                $allfieldids[] = (int)$sf->id;
+            }
+            $allfieldids = array_values(array_unique($allfieldids));
+
+            [$fidinsql, $fidparams] = $DB->get_in_or_equal($allfieldids, SQL_PARAMS_NAMED, 'fid');
+            $existingdata = $DB->get_records_select(
+                'user_info_data',
+                "userid = :userid AND fieldid {$fidinsql}",
+                array_merge(['userid' => $userid], $fidparams),
+                '',
+                'fieldid, id, data, dataformat'
+            );
+
+            $toinsert = [];
+            $toupdate = [];
+
+            foreach ($activefields as $field) {
+                $mode = (int)$field->param3;
+                $sourceshortname = trim($field->param4);
                 $rawgregorian = null;
 
-                // First check custom profile fields.
-                $sourcefield = $DB->get_record('user_info_field', ['shortname' => $sourceshortname]);
-                if ($sourcefield) {
-                    $sourcedata = $DB->get_record('user_info_data', [
-                        'userid'  => $userid,
-                        'fieldid' => $sourcefield->id,
-                    ]);
-                    if ($sourcedata && !empty($sourcedata->data)) {
-                        $rawgregorian = $sourcedata->data;
+                if (isset($sourcefields[$sourceshortname])) {
+                    $sourcefieldid = (int)$sourcefields[$sourceshortname]->id;
+                    if (isset($existingdata[$sourcefieldid]) && !empty($existingdata[$sourcefieldid]->data)) {
+                        $rawgregorian = $existingdata[$sourcefieldid]->data;
                     }
                 } else if (isset($user->{$sourceshortname}) && !empty($user->{$sourceshortname})) {
                     // Check if it's a standard user column (e.g. timecreated or custom column).
@@ -106,32 +141,49 @@ class user_observer {
                 $hijri = \profilefield_hijridate\helper\umalqura::gregorian_to_hijri($rawgregorian);
                 $calculatedhijri = $hijri['formatted'];
 
-                $existing = $DB->get_record('user_info_data', [
-                    'userid'  => $userid,
-                    'fieldid' => $field->id,
-                ]);
+                $existing = $existingdata[$field->id] ?? null;
 
                 if ($existing) {
                     if ($mode === 2) {
                         // Strictly derived: Always sync with calculated Hijri date.
                         if ($existing->data !== $calculatedhijri) {
-                            $existing->data = $calculatedhijri;
-                            $DB->update_record('user_info_data', $existing);
+                            $toupdate[(int)$existing->id] = $calculatedhijri;
                         }
                     } else if ($mode === 1 && empty($existing->data)) {
                         // Mode 1: Only auto-populate if currently empty (preserves manual overrides).
-                        $existing->data = $calculatedhijri;
-                        $DB->update_record('user_info_data', $existing);
+                        $toupdate[(int)$existing->id] = $calculatedhijri;
                     }
                 } else {
-                    $newrecord = (object)[
+                    $toinsert[] = (object)[
                         'userid'     => $userid,
                         'fieldid'    => $field->id,
                         'data'       => $calculatedhijri,
                         'dataformat' => 0,
                     ];
-                    $DB->insert_record('user_info_data', $newrecord);
                 }
+            }
+
+            if (!empty($toinsert)) {
+                $DB->insert_records('user_info_data', $toinsert);
+            }
+
+            if (!empty($toupdate)) {
+                $caseclauses = [];
+                $updateparams = [];
+                $idx = 0;
+                foreach ($toupdate as $recordid => $value) {
+                    $idparam = 'id' . $idx;
+                    $valparam = 'val' . $idx;
+                    $caseclauses[] = "WHEN :{$idparam} THEN :{$valparam}";
+                    $updateparams[$idparam] = $recordid;
+                    $updateparams[$valparam] = $value;
+                    $idx++;
+                }
+                [$upinsql, $upinparams] = $DB->get_in_or_equal(array_keys($toupdate), SQL_PARAMS_NAMED, 'uid');
+                $sql = "UPDATE {user_info_data}
+                           SET data = CASE id " . implode(' ', $caseclauses) . " END
+                         WHERE id {$upinsql}";
+                $DB->execute($sql, array_merge($updateparams, $upinparams));
             }
         } catch (\Throwable $e) {
             debugging('Error in profilefield_hijridate user sync: ' . $e->getMessage(), DEBUG_DEVELOPER);
